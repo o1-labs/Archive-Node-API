@@ -2,6 +2,7 @@ import { test, before, describe } from 'node:test';
 import assert from 'node:assert';
 import {
   BlocksService,
+  zkAppFailureReason,
   type UserCommandRow,
   type ZkAppCommandRow,
   type FeeTransferRow,
@@ -258,7 +259,7 @@ describe('BlocksService', () => {
         fee: '26100000',
         memo: 'E4YM2vTHhWEg66xpj52JErHUBU4pZ1yageL4TVDDpTTSsv8mK6YaH',
         status: 'applied',
-        failure_reasons_ids: null,
+        failures: null,
       };
       const result = service.mapZkAppCommandRow(row);
       assert.strictEqual(result.hash, row.hash);
@@ -269,7 +270,7 @@ describe('BlocksService', () => {
       assert.strictEqual(result.failureReason, null);
     });
 
-    test('maps failure_reasons_ids to failureReason when present as string', () => {
+    test('maps a failed command to the cause of its failure', () => {
       const row: ZkAppCommandRow = {
         block_id: 1,
         hash: 'CkpTest',
@@ -277,24 +278,58 @@ describe('BlocksService', () => {
         fee: '10000000',
         memo: '',
         status: 'failed',
-        failure_reasons_ids: '{1,2}',
+        failures: ['Cancelled', 'Overflow', 'Cancelled'],
       };
       const result = service.mapZkAppCommandRow(row);
-      assert.strictEqual(result.failureReason, '{1,2}');
+      assert.strictEqual(result.failureReason, 'Overflow');
+    });
+  });
+
+  describe('zkAppFailureReason', () => {
+    test('is null without failures', () => {
+      assert.strictEqual(zkAppFailureReason(null), null);
+      assert.strictEqual(zkAppFailureReason([]), null);
     });
 
-    test('maps failure_reasons_ids to failureReason when present as array', () => {
-      const row: ZkAppCommandRow = {
-        block_id: 1,
-        hash: 'CkpTest',
-        fee_payer: 'B62qA',
-        fee: '10000000',
-        memo: '',
-        status: 'failed',
-        failure_reasons_ids: [6, 165],
-      };
-      const result = service.mapZkAppCommandRow(row);
-      assert.strictEqual(result.failureReason, '6,165');
+    test('skips the updates cancelled by another failure', () => {
+      // mainnet block 575032
+      assert.strictEqual(
+        zkAppFailureReason([
+          'Cancelled',
+          'Update_not_permitted_access',
+          'Overflow',
+          'Overflow',
+        ]),
+        'Update_not_permitted_access'
+      );
+      assert.strictEqual(
+        zkAppFailureReason(['Overflow', 'Cancelled', 'Cancelled']),
+        'Overflow'
+      );
+    });
+
+    test('is Cancelled when every update says so', () => {
+      assert.strictEqual(
+        zkAppFailureReason(['Cancelled', 'Cancelled']),
+        'Cancelled'
+      );
+    });
+
+    test('keeps the index of an app-state precondition', () => {
+      assert.strictEqual(
+        zkAppFailureReason([
+          'Cancelled',
+          'Account_app_state_3_precondition_unsatisfied',
+        ]),
+        'Account_app_state_3_precondition_unsatisfied'
+      );
+    });
+
+    test('reports a failure the node does not have yet', () => {
+      assert.strictEqual(
+        zkAppFailureReason(['Cancelled', 'Some_new_failure']),
+        'Some_new_failure'
+      );
     });
   });
 

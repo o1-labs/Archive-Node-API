@@ -343,6 +343,11 @@ type ZkAppCommand {
   fee: String!
   memo: String!
   status: String!
+  """
+  Why a failed command failed: the first failure of its account updates that
+  is not `Cancelled`, since an update rolled back because another one failed
+  only says `Cancelled`. `null` when the command was applied.
+  """
   failureReason: String
 }
 

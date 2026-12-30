@@ -5,6 +5,10 @@ import {
   ZkAppCommand,
   FeeTransfer,
 } from '../../blockchain/types.js';
+import {
+  TransactionFailure,
+  parseTransactionFailure,
+} from '../../blockchain/transaction-failure.js';
 import type {
   BlockQueryInput,
   BlockSortByInput,
@@ -20,7 +24,7 @@ import {
   ENABLE_BLOCK_TRANSACTION_DETAILS,
 } from '../../server/server.js';
 
-export { BlocksService };
+export { BlocksService, zkAppFailureReason };
 export type { BlockRow, UserCommandRow, ZkAppCommandRow, FeeTransferRow };
 
 // Interface representing the expected row structure from the database
@@ -56,7 +60,7 @@ interface ZkAppCommandRow {
   fee: string;
   memo: string;
   status: string;
-  failure_reasons_ids: number[] | string | null;
+  failures: string[] | null;
 }
 
 interface FeeTransferRow {
@@ -64,6 +68,21 @@ interface FeeTransferRow {
   recipient: string;
   fee: string;
   type: string;
+}
+
+/**
+ * The reason a failed zkApp command reports: its first failure that is not
+ * `Cancelled`, given the failures of its account updates in order. An update
+ * rolled back because another one failed only says `Cancelled`.
+ */
+function zkAppFailureReason(failures: string[] | null): string | null {
+  if (!failures || failures.length === 0) return null;
+  return (
+    failures.find(
+      (failure) =>
+        parseTransactionFailure(failure) !== TransactionFailure.Cancelled
+    ) ?? failures[0]
+  );
 }
 
 class BlocksService implements IBlocksService {
@@ -304,7 +323,12 @@ class BlocksService implements IBlocksService {
         fpb.fee,
         zkc.memo,
         bzkc.status,
-        bzkc.failure_reasons_ids
+        (
+          SELECT array_agg(f.failure ORDER BY auf.index, f.position)
+          FROM zkapp_account_update_failures auf
+          CROSS JOIN LATERAL unnest(auf.failures) WITH ORDINALITY AS f(failure, position)
+          WHERE auf.id = ANY(bzkc.failure_reasons_ids)
+        ) AS failures
       FROM blocks_zkapp_commands bzkc
       INNER JOIN zkapp_commands zkc ON bzkc.zkapp_command_id = zkc.id
       INNER JOIN zkapp_fee_payer_body fpb ON zkc.zkapp_fee_payer_body_id = fpb.id
@@ -372,9 +396,7 @@ class BlocksService implements IBlocksService {
       fee: row.fee,
       memo: row.memo,
       status: row.status,
-      failureReason: row.failure_reasons_ids
-        ? String(row.failure_reasons_ids)
-        : null,
+      failureReason: zkAppFailureReason(row.failures),
     };
   }
 
