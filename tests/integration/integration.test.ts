@@ -656,6 +656,81 @@ describe('Base fixture zkApp coverage (integration)', () => {
     assert.strictEqual(command.status, 'applied');
     assert.strictEqual(command.failureReason, null);
   });
+
+  // The archive stores the failures of each account update of a failed command
+  // in its own row. A row is shared by every command with the same failures, so
+  // the ids mean nothing to a client: `failureReason` gives the cause instead.
+  test('blocks: a failed command reports the cause of its failure', async () => {
+    const FAILED_HASH = '5JuFailedZkappCommandForFailureReasonTestPadding1';
+    const [command] = await client`
+      WITH failures AS (
+        INSERT INTO zkapp_account_update_failures (index, failures)
+        -- inserted last update first, so the ids run against the update order
+        VALUES (3, ARRAY['Overflow']), (2, ARRAY['Update_not_permitted_access']), (1, ARRAY['Cancelled'])
+        RETURNING id
+      ),
+      inserted_command AS (
+        INSERT INTO zkapp_commands (zkapp_fee_payer_body_id, zkapp_account_updates_ids, memo, hash)
+        SELECT zkapp_fee_payer_body_id, zkapp_account_updates_ids, memo, ${FAILED_HASH}
+        FROM zkapp_commands
+        WHERE hash = ${SDK_COMMAND_HASH}
+        RETURNING id
+      )
+      INSERT INTO blocks_zkapp_commands (block_id, zkapp_command_id, sequence_no, status, failure_reasons_ids)
+      SELECT b.id, c.id, 1000, 'failed', (SELECT array_agg(id) FROM failures)
+      FROM inserted_command c
+      CROSS JOIN blocks b
+      WHERE b.height = 25 AND b.chain_status = 'canonical'
+      RETURNING zkapp_command_id, failure_reasons_ids
+    `;
+    try {
+      const here = path.dirname(fileURLToPath(import.meta.url));
+      const script = `
+        const postgres = (await import('postgres')).default;
+        const { BlocksService } = await import(${JSON.stringify(
+          path.resolve(
+            here,
+            '../../src/services/blocks-service/blocks-service.js'
+          )
+        )});
+        const { TracingState } = await import(${JSON.stringify(
+          path.resolve(here, '../../src/tracing/tracer.js')
+        )});
+        const client = postgres(${JSON.stringify(
+          connectionString
+        )}, { max: 1 });
+        try {
+          const blocks = await new BlocksService(client).getBlocks(
+            { canonical: true, blockHeight_gte: 25, blockHeight_lt: 26 },
+            null,
+            null,
+            { tracingState: new TracingState(undefined) }
+          );
+          console.log(JSON.stringify(blocks[0].transactions.zkappCommands));
+        } finally {
+          await client.end();
+        }
+      `;
+      const out = execFileSync(
+        process.execPath,
+        ['--input-type=module', '-e', script],
+        {
+          env: { ...process.env, ENABLE_BLOCK_TRANSACTION_DETAILS: 'true' },
+          encoding: 'utf-8',
+        }
+      );
+      const failed = JSON.parse(out.trim()).find(
+        (c: { hash: string }) => c.hash === FAILED_HASH
+      );
+      assert.ok(failed, 'the failed command should be in the height 25 block');
+      assert.strictEqual(failed.status, 'failed');
+      assert.strictEqual(failed.failureReason, 'Update_not_permitted_access');
+    } finally {
+      await client`DELETE FROM blocks_zkapp_commands WHERE zkapp_command_id = ${command.zkapp_command_id}`;
+      await client`DELETE FROM zkapp_commands WHERE id = ${command.zkapp_command_id}`;
+      await client`DELETE FROM zkapp_account_update_failures WHERE id = ANY(${command.failure_reasons_ids})`;
+    }
+  });
 });
 
 // ─── Zkapp Commands Service ──────────────────────────────────────────

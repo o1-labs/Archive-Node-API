@@ -332,6 +332,11 @@ export type VerificationKeyUpdateFilterInput = {
 
 export type ZkAppCommand = {
   __typename?: 'ZkAppCommand';
+  /**
+   * Why a failed command failed: the first failure of its account updates that
+   * is not `Cancelled`, since an update rolled back because another one failed
+   * only says `Cancelled`. `null` when the command was applied.
+   */
   failureReason?: Maybe<Scalars['String']['output']>;
   fee: Scalars['String']['output'];
   feePayer: Scalars['String']['output'];
