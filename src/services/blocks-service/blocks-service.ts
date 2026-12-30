@@ -5,6 +5,10 @@ import {
   ZkAppCommand,
   FeeTransfer,
 } from '../../blockchain/types.js';
+import {
+  TransactionFailure,
+  parseTransactionFailure,
+} from '../../blockchain/transaction-failure.js';
 import type {
   BlockQueryInput,
   BlockSortByInput,
@@ -73,7 +77,12 @@ interface FeeTransferRow {
  */
 function zkAppFailureReason(failures: string[] | null): string | null {
   if (!failures || failures.length === 0) return null;
-  return failures.find((failure) => failure !== 'Cancelled') ?? failures[0];
+  return (
+    failures.find(
+      (failure) =>
+        parseTransactionFailure(failure) !== TransactionFailure.Cancelled
+    ) ?? failures[0]
+  );
 }
 
 class BlocksService implements IBlocksService {

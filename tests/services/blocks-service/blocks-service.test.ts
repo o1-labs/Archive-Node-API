@@ -314,6 +314,23 @@ describe('BlocksService', () => {
         'Cancelled'
       );
     });
+
+    test('keeps the index of an app-state precondition', () => {
+      assert.strictEqual(
+        zkAppFailureReason([
+          'Cancelled',
+          'Account_app_state_3_precondition_unsatisfied',
+        ]),
+        'Account_app_state_3_precondition_unsatisfied'
+      );
+    });
+
+    test('reports a failure the node does not have yet', () => {
+      assert.strictEqual(
+        zkAppFailureReason(['Cancelled', 'Some_new_failure']),
+        'Some_new_failure'
+      );
+    });
   });
 
   describe('mapFeeTransferRow', () => {
